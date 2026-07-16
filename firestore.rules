@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function myRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isEncoder() {
+      return isSignedIn() && myRole() == 'encoder';
+    }
+
+    // Each user's own profile + role. Role can only be set to 'user' on
+    // creation from the client — upgrading to 'encoder' has to be done by
+    // hand in the Firebase Console, so nobody can self-promote.
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isEncoder());
+      allow create: if isSignedIn() && request.auth.uid == uid
+                    && request.resource.data.role == 'user';
+      allow update: if isSignedIn() && request.auth.uid == uid
+                    && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    // Categories & materials: everyone signed in can read (for dropdowns
+    // and the Overview dashboard), only encoders can create/edit/delete.
+    match /categories/{catId} {
+      allow read: if isSignedIn();
+      allow write: if isEncoder();
+    }
+    match /materials/{matId} {
+      allow read: if isSignedIn();
+      allow write: if isEncoder();
+    }
+
+    // IN / OUT entries: any signed-in user can submit their own pending
+    // entry. Only encoders can edit/approve/delete — that's the step that
+    // actually changes stock, via a transaction in the app.
+    match /inEntries/{id} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+                    && request.resource.data.status == 'pending'
+                    && request.resource.data.submittedBy == request.auth.uid;
+      allow update, delete: if isEncoder();
+    }
+    match /outEntries/{id} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+                    && request.resource.data.status == 'pending'
+                    && request.resource.data.submittedBy == request.auth.uid;
+      allow update, delete: if isEncoder();
+    }
+  }
+}
